@@ -1365,5 +1365,20 @@ footer {
 })();
 </script>
 <!-- 在这里加你的BGM -->
+<audio id="bgm" src="bgm.mp3" loop preload="auto"></audio>
+<button id="musicBtn" style="position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:48px;height:48px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;z-index:99;">♪</button>
+<script>
+var bgm=document.getElementById('bgm'),btn=document.getElementById('musicBtn'),started=false;
+bgm.volume=0.6;
+document.addEventListener('click',function(){
+  if(!started){bgm.play();started=true;}
+},{once:false});
+btn.addEventListener('click',function(e){
+  e.stopPropagation();
+  if(bgm.paused){bgm.play();btn.textContent='♪';}
+  else{bgm.pause();btn.textContent='✕';}
+  started=true;
+});
+</script>
 </body>
 </html>
