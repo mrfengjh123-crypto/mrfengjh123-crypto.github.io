@@ -520,36 +520,7 @@
     color: var(--champagne); font-size: 24px; line-height: 1;
   }
 
-  /* ---------- 音乐开关 ---------- */
-  .music-btn {
-    position: fixed; z-index: 60;
-    right: max(18px, env(safe-area-inset-right, 0px));
-    bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)) + 18px);
-    width: 48px; height: 48px; min-width: 44px; min-height: 44px;
-    padding: 0; border-radius: 50%;
-    display: grid; place-items: center;
-    border: 1px solid rgba(232, 201, 160, .38);
-    background: rgba(29, 17, 71, .45);
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    box-shadow: 0 10px 26px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.18);
-    color: var(--champagne);
-    transition: transform .18s ease, opacity .25s ease;
-  }
-  .music-btn:active { transform: scale(.92); }
-  .music-icon { font-size: 21px; line-height: 1; pointer-events: none; }
-  .music-btn:not(.playing) .music-icon { opacity: .55; }
-  .music-btn:not(.playing)::after {
-    content: ""; position: absolute; width: 30px; height: 1.5px; border-radius: 2px;
-    background: rgba(243, 223, 194, .75); transform: rotate(-38deg); pointer-events: none;
-  }
-  .music-btn.playing { color: #ffd9e4; border-color: rgba(255, 183, 205, .55); }
-  .music-btn.playing .music-icon { animation: musicBob 1.58s ease-in-out infinite; }
-  @keyframes musicBob {
-    0%, 100% { transform: translateY(0) rotate(-6deg); }
-    50% { transform: translateY(-2.5px) rotate(7deg); }
-  }
-
-  footer {
+footer {
     text-align: center;
     padding: 68px 0 calc(max(env(safe-area-inset-bottom, 0px), 18px) + 46px);
     font-size: 12.5px; font-weight: 300; line-height: 2.2;
@@ -581,7 +552,7 @@
     .wish { height: 212px; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .scroll-hint, .star, .music-btn.playing .music-icon, .type-cursor { animation: none; }
+    .scroll-hint, .star, .type-cursor { animation: none; }
     .intro { display: none; }
     html { scroll-behavior: auto; }
   }
@@ -774,10 +745,6 @@
     <figcaption id="lightboxCap"></figcaption>
   </figure>
 </div>
-
-<button class="music-btn" id="musicBtn" type="button" aria-label="播放背景音乐" aria-pressed="false" title="背景音乐">
-  <span class="music-icon" aria-hidden="true">♪</span>
-</button>
 
 <script>
 (function () {
@@ -1080,229 +1047,8 @@
   }
 
 
-  /* ---------- BGM：WebAudio 原创木吉他轻刷（无外部音频） ---------- */
-  var musicBtn = document.getElementById("musicBtn");
-  var musicIcon = musicBtn.querySelector(".music-icon");
-  var actx = null, masterBus = null, delaySend = null, verbSend = null, pickNoise = null;
-  var musicStarted = false, musicPlaying = false;
-  var musicUserPaused = false, musicBgPaused = false;
-  var schedTimer = null, nextStep = 0, nextStepTime = 0;
-  var STEP_DUR = 60 / 76 / 2; // 76 BPM，八分音符一步
-  // 原创进行 Dmaj9–Bm7–Gmaj7–Aadd9：低音 + 吉他把位式和弦音（MIDI）
-  var CHORDS = [
-    { bass: 50, tones: [54, 57, 61, 64] },  // Dmaj9
-    { bass: 47, tones: [54, 57, 62, 66] },  // Bm7
-    { bass: 43, tones: [55, 59, 62, 66] },  // Gmaj7
-    { bass: 45, tones: [52, 56, 59, 64] }   // Aadd9
-  ];
-  // 指弹分解顺序（第 8 步留给小节末的轻刷弦）
-  var ARP_PATTERN = [2, 1, 3, 2, 1, 3, 2];
-  // 原创旋律短句：步号 -> MIDI（共 32 步 = 4 小节），只作轻轻的点缀
-  var MELODY = {
-    2: 73, 6: 71,
-    10: 69, 14: 66,
-    18: 71, 22: 74,
-    26: 73, 29: 69
-  };
-  function midiFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
-
-  function buildAudioGraph() {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    actx = new AC();
-    // 压缩器防爆音：响度提到正常听歌约一半的感知水平也不刺耳，
-    // 实际大小跟随她手机当前音量（网页读不到系统音量）
-    var comp = actx.createDynamicsCompressor();
-    comp.threshold.value = -18; comp.knee.value = 24;
-    comp.ratio.value = 6; comp.attack.value = 0.004; comp.release.value = 0.24;
-    comp.connect(actx.destination);
-
-    masterBus = actx.createGain();
-    masterBus.gain.value = 0.0001; // 从静音淡入，见 startMusic
-    masterBus.connect(comp);
-
-    // 拨弦的指尖噪声源（极短、极轻，只给琴弦一点真实感）
-    pickNoise = actx.createBuffer(1, Math.floor(actx.sampleRate * 0.05), actx.sampleRate);
-    var noiseData = pickNoise.getChannelData(0);
-    for (var ni = 0; ni < noiseData.length; ni++) {
-      noiseData[ni] = (Math.random() * 2 - 1) * (1 - ni / noiseData.length);
-    }
-
-    // 很轻的延迟，像小房间里的回声，不抢吉他本身
-    var delay = actx.createDelay(1.5);
-    delay.delayTime.value = STEP_DUR * 3;
-    var delayFilter = actx.createBiquadFilter();
-    delayFilter.type = "lowpass"; delayFilter.frequency.value = 1400;
-    var feedback = actx.createGain(); feedback.gain.value = 0.2;
-    var delayWet = actx.createGain(); delayWet.gain.value = 0.07;
-    delaySend = actx.createGain(); delaySend.gain.value = 1;
-    delaySend.connect(delay);
-    delay.connect(delayFilter); delayFilter.connect(feedback); feedback.connect(delay);
-    delayFilter.connect(delayWet); delayWet.connect(masterBus);
-
-    // 生成式混响（噪声脉冲衰减）
-    var verb = actx.createConvolver();
-    var len = Math.floor(actx.sampleRate * 1.6);
-    var impulse = actx.createBuffer(2, len, actx.sampleRate);
-    for (var ch = 0; ch < 2; ch++) {
-      var data = impulse.getChannelData(ch);
-      for (var n = 0; n < len; n++) {
-        data[n] = (Math.random() * 2 - 1) * Math.pow(1 - n / len, 2.6);
-      }
-    }
-    verb.buffer = impulse;
-    var verbWet = actx.createGain(); verbWet.gain.value = 0.12;
-    verbSend = actx.createGain(); verbSend.gain.value = 1;
-    verbSend.connect(verb); verb.connect(verbWet); verbWet.connect(masterBus);
-    return true;
-  }
-
-  // 木吉他拨弦：三角波打底 + 少量锯齿波过低通，滤波随衰减收暗，模拟琴弦
-  function pluck(midi, time, gainVal, decay, sendAmt, pan) {
-    var freq = midiFreq(midi);
-    var out = actx.createGain();
-    out.gain.setValueAtTime(0.0001, time);
-    out.gain.exponentialRampToValueAtTime(gainVal, time + 0.005);
-    out.gain.exponentialRampToValueAtTime(Math.max(gainVal * 0.32, 0.0002), time + 0.16);
-    out.gain.exponentialRampToValueAtTime(0.0001, time + decay);
-    var dest = masterBus;
-    if (actx.createStereoPanner && pan) {
-      var panner = actx.createStereoPanner();
-      panner.pan.value = pan;
-      panner.connect(masterBus);
-      dest = panner;
-    }
-    out.connect(dest);
-    if (sendAmt > 0) {
-      var send = actx.createGain(); send.gain.value = sendAmt;
-      out.connect(send); send.connect(delaySend); send.connect(verbSend);
-    }
-    var filter = actx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.Q.value = 0.6;
-    var bright = Math.min(3200, Math.max(1100, freq * 7));
-    filter.frequency.setValueAtTime(bright, time);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(520, freq * 1.8), time + 0.22);
-    filter.connect(out);
-    // 基频三角波（琴身的暖）+ 锯齿波（弦的亮）+ 高八度泛音（很快消失）
-    var voices = [["triangle", 1, 0.9], ["sawtooth", 1, 0.22], ["triangle", 2, 0.16]];
-    for (var k = 0; k < voices.length; k++) {
-      var osc = actx.createOscillator();
-      osc.type = voices[k][0];
-      osc.frequency.value = freq * voices[k][1];
-      osc.detune.value = k === 1 ? 2 : 0;
-      var vg = actx.createGain(); vg.gain.value = voices[k][2];
-      osc.connect(vg); vg.connect(filter);
-      osc.start(time); osc.stop(time + decay + 0.05);
-    }
-    // 指尖擦弦的一瞬
-    if (pickNoise) {
-      var noise = actx.createBufferSource();
-      noise.buffer = pickNoise;
-      var bp = actx.createBiquadFilter();
-      bp.type = "bandpass"; bp.frequency.value = 2100; bp.Q.value = 0.8;
-      var ng = actx.createGain();
-      ng.gain.setValueAtTime(gainVal * 0.14, time);
-      ng.gain.exponentialRampToValueAtTime(0.0001, time + 0.035);
-      noise.connect(bp); bp.connect(ng); ng.connect(out);
-      noise.start(time);
-    }
-  }
-
-  function scheduleStep(step, time) {
-    var bar = Math.floor(step / 8) % 4;
-    var inBar = step % 8;
-    var chord = CHORDS[bar];
-    var human = Math.random() * 0.006; // 手弹的微小不齐整
-    if (inBar === 0) {
-      // 小节头：拇指拨低音弦
-      pluck(chord.bass, time, 0.34, 2.3, 0.18, -0.08);
-    } else if (inBar === 4) {
-      // 小节中：五度低音轻轻带一下
-      pluck(chord.bass + 7, time + human, 0.16, 1.7, 0.18, -0.05);
-    }
-    if (inBar < 7) {
-      // 分解琶音：手指在高音弦上来回
-      var idx = ARP_PATTERN[inBar];
-      var accent = (inBar === 0 || inBar === 3 || inBar === 6) ? 0.19 : 0.145;
-      pluck(chord.tones[idx], time + human + 0.012, accent * (0.92 + Math.random() * 0.16),
-            1.15, 0.3, -0.14 + idx * 0.09);
-    } else {
-      // 小节末：由低到高轻轻刷过四根弦，带进下一小节
-      for (var sIdx = 0; sIdx < chord.tones.length; sIdx++) {
-        pluck(chord.tones[sIdx], time + sIdx * 0.024, 0.075, 1.5, 0.3, -0.12 + sIdx * 0.08);
-      }
-      pluck(chord.bass + 12, time, 0.07, 1.5, 0.22, -0.14);
-    }
-    var mel = MELODY[step % 32];
-    if (mel) pluck(mel, time + 0.02, 0.105, 1.7, 0.45, 0.1);
-  }
-  function schedulerTick() {
-    if (!actx) return;
-    while (nextStepTime < actx.currentTime + 0.32) {
-      scheduleStep(nextStep, nextStepTime);
-      nextStep = (nextStep + 1) % 32;
-      nextStepTime += STEP_DUR;
-    }
-  }
-
-  function updateMusicBtn() {
-    musicBtn.classList.toggle("playing", musicPlaying);
-    musicBtn.setAttribute("aria-pressed", String(musicPlaying));
-    musicBtn.setAttribute("aria-label", musicPlaying ? "暂停背景音乐" : "播放背景音乐");
-    musicIcon.textContent = musicPlaying ? "♫" : "♪";
-  }
-  var MASTER_LEVEL = 0.95; // 适中响度：不太大也不太小
-  function startMusic() {
-    if (!actx && !buildAudioGraph()) return;
-    if (actx.state !== "running") {
-      var rp = actx.resume();
-      if (rp && rp.catch) rp.catch(function () {});
-    }
-    // 淡入：第一次播放 1.5 秒慢慢响起，暂停后恢复 0.8 秒，不突然炸出来
-    var now = actx.currentTime;
-    var fadeDur = musicStarted ? 0.8 : 1.5;
-    masterBus.gain.cancelScheduledValues(now);
-    masterBus.gain.setValueAtTime(0.0001, now);
-    masterBus.gain.exponentialRampToValueAtTime(MASTER_LEVEL, now + fadeDur);
-    if (!musicStarted) {
-      musicStarted = true;
-      nextStep = 0;
-      nextStepTime = actx.currentTime + 0.08;
-      schedulerTick();
-      schedTimer = setInterval(schedulerTick, 110);
-    }
-    musicPlaying = true;
-    musicUserPaused = false;
-    musicBgPaused = false;
-    updateMusicBtn();
-  }
-  function pauseMusic(byBackground) {
-    if (!actx || !musicPlaying) return;
-    musicPlaying = false;
-    if (byBackground) musicBgPaused = true; else musicUserPaused = true;
-    updateMusicBtn();
-    if (actx.state === "running") {
-      var sp = actx.suspend();
-      if (sp && sp.catch) sp.catch(function () {});
-    }
-  }
-
-  musicBtn.addEventListener("click", function () {
-    if (!musicStarted || !musicPlaying) startMusic();
-    else pauseMusic(false);
-  });
-  document.addEventListener("visibilitychange", function () {
-    if (document.hidden) pauseMusic(true);
-    // 回到前台不自动播放，等她点屏幕或音乐按钮
-  });
-
-  // 点屏幕任意位置：烟花 + 爱心（第一次点同时开始 BGM）
+  // 点屏幕任意位置：烟花 + 爱心
   document.addEventListener("pointerdown", function (e) {
-    if (!(e.target && e.target.closest && e.target.closest("#musicBtn"))) {
-      if (!musicStarted) startMusic();
-      else if (musicBgPaused && !musicUserPaused) startMusic();
-    }
     explode(e.clientX, e.clientY, false);
     floatHeart(e.clientX, e.clientY, false);
     if (Math.random() < 0.6) {
@@ -1618,5 +1364,6 @@
   });
 })();
 </script>
+<!-- 在这里加你的BGM -->
 </body>
 </html>
