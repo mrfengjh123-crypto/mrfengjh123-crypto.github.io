@@ -10,6 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:,">
 <title>琪琪，新年快乐</title>
+<link rel="preload" as="audio" href="bgm.mp3">
 <style>
   :root {
     color-scheme: only dark;
@@ -1443,7 +1444,7 @@ footer {
 })();
 </script>
 <!-- BGM：bgm.mp3 与 index.html 同目录。preload=none 且无 src，首次点击才开始下载，不抢首屏带宽；非手动暂停会自动续播 -->
-<audio id="bgm" data-src="bgm.mp3" loop preload="none" playsinline></audio>
+<audio id="bgm" src="bgm.mp3" data-src="bgm.mp3" loop preload="auto" playsinline></audio>
 <button id="musicBtn" type="button" aria-label="播放音乐" aria-pressed="false">♪</button>
 <script>
 (function () {
